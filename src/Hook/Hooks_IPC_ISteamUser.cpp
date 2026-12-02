@@ -1,11 +1,15 @@
 #include "Hooks_IPC.h"
 #include "Hooks_IPC_ISteamUser.h"
+#include "Hooks_Package.h"
 #include "PendingAPICalls.h"
 #include "Utils/Tickets/AppTicket.h"
 #include "Pipe/PipeManager.h"
 #include "Pipe/Features/DenuvoAuth/DenuvoAuth.h"
 #include "Utils/Logging/Log.h"
 #include "Hooks_Misc.h"
+
+#include <span>
+#include <vector>
 
 namespace {
     using namespace IPCMessages::IClientUser;
@@ -48,10 +52,16 @@ namespace {
         AppTicket::AppTicketSource ticketSource;
         if (PipeManager::DenuvoAuth::IsAuthorizedPipe(pipe)) {
             ticketSource = AppTicket::AppTicketSource::CredentialStoreOnly;
-        } else {
+        } else if (PipeManager::DenuvoAuth::IsGamePipe(pipe)) {
+            // 窗口外的真游戏：D 加密这时看的是另一套校验，给伪造票。
             LOG_IPC_DEBUG("IClientUser::GetAppOwnershipTicketExtendedData: AppId={} not in authorization window, only forge available", appId);
             ticketSource = AppTicket::AppTicketSource::ForgeOnly;
-        }        
+        } else {
+            // 不是装在这个 Steam 库里的游戏进程，多半是外部工具在提取票据。
+            // 这类调用必须拿到 Steam 原生签发的票，伪造票会把它污染成假的。
+            LOG_IPC_DEBUG("IClientUser::GetAppOwnershipTicketExtendedData: AppId={} external caller, keep native ticket", appId);
+            return;
+        }
         if (!AppTicket::GetAppOwnershipTicket(appId, ticket, ticketSource)) return;
 
         if (ticket.data.size() > static_cast<size_t>(req.cbMaxTicket())) {
@@ -95,10 +105,43 @@ namespace {
                       appId, hAsyncCall);
     }
 
+    // Steam 原生签发的加密票，为空表示这次没有。票里带着 D 加密真正需要的
+    // 授权信息，正版账号能拿到，纯假入库账号拿不到，所以必须趁正版账号运行时
+    // 抄一份进凭据库，切号后才有得用。
+    std::vector<uint8_t> TakeNativeEncryptedTicket(CUtlBuffer* pWrite)
+    {
+        if (!pWrite) return {};
+
+        GetEncryptedAppTicketResp native{pWrite};
+        if (!native.ok() || !native.returnValue()) return {};
+
+        const uint32_t size = native.pcbTicket();
+        if (size == 0 || size > 4096) return {};
+
+        const std::span<const uint8> raw = native.pTicket();
+        if (raw.size() < size) return {};
+
+        return std::vector<uint8_t>(raw.data(), raw.data() + size);
+    }
+
     // [Post-Handler]: IClientUser::GetEncryptedAppTicket
     void HandlerPost_IClientUser_GetEncryptedAppTicket(CPipeClient* pipe, CUtlBuffer* pRead, CUtlBuffer* pWrite)
     {
         AppId_t appId = Hooks_Misc::ResolveAppId();
+
+        // Steam 自己给出票了，说明当前账号本来就有这个游戏的许可，响应里已经是
+        // 可用的票，原样放行；同时抄一份进凭据库供切号使用。
+        // 不要拿凭据库里的旧票替换它，那可能来自别的账号，和本次会话对不上。
+        const std::vector<uint8_t> native = TakeNativeEncryptedTicket(pWrite);
+        if (!native.empty()) {
+            if (AppTicket::WriteEncryptedTicket(appId, native)) {
+                LOG_IPC_INFO("GetEncryptedAppTicket: AppId={} stored native eticket ({} bytes)",
+                             appId, native.size());
+            }
+            LOG_IPC_DEBUG("GetEncryptedAppTicket: AppId={} native ticket present, keep it", appId);
+            return;
+        }
+
         std::vector<uint8_t> ticket = AppTicket::GetEncryptedTicketFromCredentialStore(appId);
         if (ticket.empty()) {
             LOG_IPC_DEBUG("GetEncryptedAppTicket: AppId={} - no cached eticket, skip", appId);

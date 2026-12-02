@@ -6,6 +6,7 @@
 #include "dllmain.h"
 #include "steam_messages.pb.h"
 #include "Utils/HookSupport/VehCommon.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -325,33 +326,52 @@ namespace
     // 卸载时清掉，热重载后重新取，避免沿用上一轮的账号。
     std::atomic<uint32_t> g_selfAccountId{0};
 
+    // 当前登录账号的 accountid，取一次存住。界面刷新会反复走到这里，
+    // 账号在进程生命周期内不会变，没必要每次都查注册表。
+    static uint32_t SelfAccountId()
+    {
+        uint32_t selfAccount = g_selfAccountId.load(std::memory_order_relaxed);
+        if (selfAccount != 0) return selfAccount;
+
+        std::wstring universe;
+        if (OSTPlatform::SteamCredentialStore::GetActiveUser(selfAccount, universe) !=
+            OSTPlatform::SteamCredentialStore::Status::Ok)
+        {
+            return 0;
+        }
+        g_selfAccountId.store(selfAccount, std::memory_order_relaxed);
+        return selfAccount;
+    }
+
     HOOK_FUNC(FillInAppOverview, void *, void *pThis, void *pAppOverview, CSteamApp *pApp)
     {
         if (pApp && LuaConfig::HasDepot(pApp->nAppID, false))
         {
-            // 所有者为空身份时，详情页会挂一条"来自家庭库"。假入库的游戏本来就没有
-            // 归属，Steam 填的是 accountid 为 0 的占位值，这里补成当前登录账号。
-            // 真正从别人那借来的游戏不能碰：它们有出借方记录，界面就该显示共享来源。
-            if (pApp->SteamID.GetAccountID() == 0 &&
-                Hooks_Package::GetFamilySharedOwner(pApp->nAppID) == 0)
+            // 归属要显示成自己。两种情况都得处理：
+            //   假入库的游戏 Steam 填的是 accountid 0 的占位值；
+            //   家庭库里借来的写的是出借人。后一种只要配置里有这个 AppId，
+            //   就说明用户要按自有处理，归属也该跟着改成自己，否则界面一直
+            //   挂着"来自家庭库"，和实际的许可状态对不上。
+            const uint32_t selfAccount = SelfAccountId();
+            if (selfAccount != 0 && pApp->SteamID.GetAccountID() != selfAccount)
             {
-                uint32_t selfAccount = g_selfAccountId.load(std::memory_order_relaxed);
-                if (selfAccount == 0)
-                {
-                    std::wstring universe;
-                    if (OSTPlatform::SteamCredentialStore::GetActiveUser(selfAccount, universe) ==
-                        OSTPlatform::SteamCredentialStore::Status::Ok)
-                        g_selfAccountId.store(selfAccount, std::memory_order_relaxed);
-                    else
-                        selfAccount = 0;
-                }
+                pApp->SteamID.Set(selfAccount, k_EUniversePublic, k_EAccountTypeIndividual);
+                LOG_STEAMUI_DEBUG("FillInAppOverview: appId={} owner set to self ({})",
+                                  pApp->nAppID, selfAccount);
+            }
 
-                if (selfAccount != 0)
-                {
-                    pApp->SteamID.Set(selfAccount, k_EUniversePublic, k_EAccountTypeIndividual);
-                    LOG_STEAMUI_DEBUG("FillInAppOverview: appId={} owner set to self ({})",
-                                      pApp->nAppID, selfAccount);
-                }
+            // 配置里有这个 AppId，界面上就该按自有展示：补上自有许可标志，
+            // 同时清掉共享位，否则详情页仍会挂一条"来自家庭库"。
+            // 冷启动时 Steam 还没认这条许可，标志是空的，会显示成可购买；
+            // 家庭库里借来的则带着共享位。两种情况都在这里抹平。
+            const uint32_t wanted =
+                (static_cast<uint32>(pApp->OwnershipFlags) | k_EAppOwnershipFlags_OwnsLicense)
+                & ~static_cast<uint32>(k_EAppOwnershipFlags_SharedLicense);
+            if (static_cast<uint32>(pApp->OwnershipFlags) != wanted)
+            {
+                pApp->OwnershipFlags = static_cast<EAppOwnershipFlags>(wanted);
+                LOG_STEAMUI_DEBUG("FillInAppOverview: appId={} ownership flags patched to 0x{:X}",
+                                  pApp->nAppID, wanted);
             }
 
             uint32_t t = LuaConfig::GetPurchaseTime(pApp->nAppID);
@@ -369,15 +389,25 @@ namespace
     std::mutex g_removalMutex;
     std::vector<AppId_t> g_pendingRemovals;
     std::unordered_set<AppId_t> g_removedAppIds;
+    // 新入库的 app，同样排到界面线程去补进库里。
+    std::vector<AppId_t> g_pendingAdditions;
 
-    // A full rebuild never lists removed_appid for apps still in the map
-    // so re-assert our set after the snapshot is built.
+    // 全量重建时 Steam 只列出当前还在库里的条目，不会带 removed_appid，
+    // 所以我们自己知道的那些下架的 id 要补进去，否则它们会重新冒出来。
+    // 补完就清空：这些 id 的 OwnershipFlags 已经是 None，后续重建本来就不会
+    // 把它们算进来，攒着只会让每一批变更都带上"有东西被移除"的标记，
+    // 新入库的游戏反而刷不出来。
     HOOK_FUNC(BuildCompleteAppOverviewChange, void, void *pController,
               CAppOverview_Change *pChange, void *optionalCallbackSlot)
     {
         oBuildCompleteAppOverviewChange(pController, pChange, optionalCallbackSlot);
         std::lock_guard<std::mutex> lock(g_removalMutex);
-        if (pChange && !g_removedAppIds.empty() && oRepeatedFieldUint32_Add)
+        if (g_removedAppIds.empty()) return;
+
+        // 只有真补进去了才清空。这一批快照带上这些 id 之后，后续重建靠
+        // OwnershipFlags 已是 None 自然把它们排除在外。如果这次没补成
+        // （pChange 为空或补字段的函数没解析到），留着等下一次重建再补。
+        if (pChange && oRepeatedFieldUint32_Add)
         {
             auto* field = pChange->mutable_removed_appid();
             for (AppId_t appId : g_removedAppIds){
@@ -385,6 +415,7 @@ namespace
             }
             LOG_STEAMUI_DEBUG("BuildCompleteAppOverviewChange: appended {} removed_appid entries",
                               g_removedAppIds.size());
+            g_removedAppIds.clear();
         }
     }
 
@@ -395,6 +426,28 @@ namespace
     {
         if (CAPTURE_READY(GetAppByID) && CAPTURE_READY(MarkAppChange))
         {
+            // 新增优先处理：先把新 app 补进库里，再处理要下架的。
+            // 顺序反过来的话，同一批变更里既有增又有删时，删除会把刚加上的
+            // 许可又抹掉。
+            std::vector<AppId_t> adding;
+            {
+                std::lock_guard<std::mutex> lock(g_removalMutex);
+                adding.swap(g_pendingAdditions);
+            }
+            for (AppId_t appId : adding)
+            {
+                // 已经不在配置里就别加回库里，不然删掉的文件会被重新塞进库。
+                if (!LuaConfig::HasDepot(appId, false))
+                {
+                    LOG_STEAMUI_DEBUG("RunFrame: appId {} no longer configured, skipping addition", appId);
+                    continue;
+                }
+                // 用 AddedOrCreated 而不是配置变更：前者是"这个 app 刚出现"
+                // 的语义，Steam 收到后会把它当新条目建进库里；后者只更新已有
+                // 条目，新入库的游戏因此一直刷不出来。
+                oMarkAppChange(g_pAppChangeSource, appId, EAppChangeFlags::AddedOrCreated);
+            }
+
             std::vector<AppId_t> draining;
             {
                 std::lock_guard<std::mutex> lock(g_removalMutex);
@@ -519,6 +572,13 @@ namespace Hooks_SteamUI
     {
         // 热重载后要重新取账号，避免沿用上一轮缓存的值。
         g_selfAccountId.store(0, std::memory_order_relaxed);
+        {
+            // 队列里的东西是给下一轮界面线程用的，换一份 hook 之后不该再留着。
+            std::lock_guard<std::mutex> lock(g_removalMutex);
+            g_pendingAdditions.clear();
+            g_pendingRemovals.clear();
+            g_removedAppIds.clear();
+        }
         UNHOOK_BEGIN();
         OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleA), reinterpret_cast<void*>(hkGetModuleHandleA));
         OSTPlatform::Detour::Detach(reinterpret_cast<void**>(&oGetModuleHandleW), reinterpret_cast<void*>(hkGetModuleHandleW));
@@ -540,6 +600,17 @@ namespace Hooks_SteamUI
     {
         std::lock_guard<std::mutex> lock(g_removalMutex);
         g_pendingRemovals.push_back(appId);
+    }
+
+    void QueueAddition(AppId_t appId)
+    {
+        std::lock_guard<std::mutex> lock(g_removalMutex);
+        // 同一个 id 可能因为连着几次刷新被排进来，重复的没必要处理两遍。
+        if (std::find(g_pendingAdditions.begin(), g_pendingAdditions.end(), appId) ==
+            g_pendingAdditions.end())
+        {
+            g_pendingAdditions.push_back(appId);
+        }
     }
 
     void CancelRemoval(AppId_t appId)
