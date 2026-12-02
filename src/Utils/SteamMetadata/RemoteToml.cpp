@@ -23,7 +23,10 @@ namespace {
     // Built-in mirror chain, tried in order. Used when [remote] url_template is unset.
     // Mirrors are independent repos/hosts (not just CDN copies of one repo).
     constexpr const char* kDefaultTemplates[] = {
-        "https://cdn.jsdelivr.net/gh/huanyuejue/steam-monitor@{channel}/{component}/{sha256}.toml",
+        // huanyuejue/steam-monitor 只有 main 分支，pattern/ipc 是 main 下的子目录（不是旧库那样
+        // 一个 channel 一个分支），所以要写 @main/{channel}。写成 @{channel} 会 404，每次都要先失败
+        // 一次再退到下一个镜像（2026-12-02 用 pattern/steamclient/9cc10785… 实测：@pattern 404，@main/pattern 200）。
+        "https://cdn.jsdelivr.net/gh/huanyuejue/steam-monitor@main/{channel}/{component}/{sha256}.toml",
         "https://gh-proxy.com/https://raw.githubusercontent.com/huanyuejue/steam-monitor/"
         "main/{channel}/{component}/{sha256}.toml"
     };

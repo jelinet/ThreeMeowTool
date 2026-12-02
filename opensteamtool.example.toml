@@ -143,7 +143,7 @@ enabled = false
 # 不填时使用内置地址：jsDelivr → gh-proxy（GitHub raw）。
 #
 # url_template = [
-#     "https://cdn.jsdelivr.net/gh/huanyuejue/steam-monitor@{channel}/{component}/{sha256}.toml",
+#     "https://cdn.jsdelivr.net/gh/huanyuejue/steam-monitor@main/{channel}/{component}/{sha256}.toml",
 #     "https://gh-proxy.com/https://raw.githubusercontent.com/huanyuejue/steam-monitor/main/{channel}/{component}/{sha256}.toml",
 # ]
 # url_template = "https://your.server/{channel}/{component}/{sha256}.toml"
