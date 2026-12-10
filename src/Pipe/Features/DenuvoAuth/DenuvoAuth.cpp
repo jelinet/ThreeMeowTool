@@ -157,13 +157,18 @@ namespace {
             // const bool idOk = AppTicket::WriteSteamID(appId, steamId);
             const bool eOk = !eTicket.empty() && AppTicket::WriteEncryptedTicket(appId, eTicket);
 
-            LOG_PIPE_INFO("DenuvoAuth: persisted authorization appid={} steamid={} appticket={}({}) "
+            // LOG_PIPE_INFO("DenuvoAuth: persisted authorization appid={} steamid={} appticket={}({}) "
+            //               "eticket={}({})",
+            //               appId, steamId, appTicket.size(), appOk, eTicket.size(), eOk);
+            LOG_PIPE_INFO("DenuvoAuth: persisted authorization appid={} appticket={}({}) "
                           "eticket={}({})",
-                          appId, steamId, appTicket.size(), appOk, eTicket.size(), eOk);
+                          appId, appTicket.size(), appOk, eTicket.size(), eOk);
             // if (!appOk || !idOk || !eOk) {
             if (!appOk || !eOk) {
-                LOG_PIPE_WARN("DenuvoAuth: persist incomplete appid={} app={} e={} id={}",
-                              appId, appOk, eOk, idOk);
+                // LOG_PIPE_WARN("DenuvoAuth: persist incomplete appid={} app={} e={} id={}",
+                //               appId, appOk, eOk, idOk);
+                LOG_PIPE_WARN("DenuvoAuth: persist incomplete appid={} app={} e={}",
+                              appId, appOk, eOk);
             }
         }
 
