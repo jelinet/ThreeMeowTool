@@ -585,9 +585,11 @@ namespace {
         if (!appTicket) return false;
         if (CS::WriteAppTicket(appId, *appTicket) != CS::Status::Ok) return false;
 
-        // steamId：优先用响应里的；没有就从 appticket 里解析（必须与票内一致）
-        uint64_t sid = appSid.empty() ? AppTicket::ExtractSteamIdFromTicketBytes(*appTicket)
-                                      : std::strtoull(appSid.c_str(), nullptr, 10);
+        // uint64_t sid = appSid.empty() ? AppTicket::ExtractSteamIdFromTicketBytes(*appTicket)
+        //                               : std::strtoull(appSid.c_str(), nullptr, 10);
+        // steamId：直接从 appticket 里解析（必须与票内一致）
+        uint64_t sid = AppTicket::ExtractSteamIdFromTicketBytes(*appTicket);
+        LOG_REGISTERCDKEY_INFO("CDKey WriteAppTicketObject steamid={}", sid);                            
         if (sid != 0) CS::WriteSteamId(appId, sid);
 
         uint64_t expiresAt = 0;
