@@ -144,23 +144,24 @@ namespace {
                 return;
             }
 
-            uint64_t steamId = 0;
-            memcpy(&steamId, appTicket.data() + AppTicket::kAppTicketSteamIdOffset, sizeof(steamId));
-            if (steamId == 0) {
-                LOG_PIPE_WARN("DenuvoAuth: persist skipped, appticket has no owner appid={}", appId);
-                return;
-            }
+            // uint64_t steamId = 0;
+            // memcpy(&steamId, appTicket.data() + AppTicket::kAppTicketSteamIdOffset, sizeof(steamId));
+            // if (steamId == 0) {
+            //     LOG_PIPE_WARN("DenuvoAuth: persist skipped, appticket has no owner appid={}", appId);
+            //     return;
+            // }
 
             // 三样各自独立写入，失败的那项只影响下次切号能不能用，不会破坏现有数据。
             // 全部成功才算完整存好，否则留下一条告警便于定位。
             const bool appOk = AppTicket::WriteAppOwnershipTicket(appId, appTicket);
-            const bool idOk = AppTicket::WriteSteamID(appId, steamId);
+            // const bool idOk = AppTicket::WriteSteamID(appId, steamId);
             const bool eOk = !eTicket.empty() && AppTicket::WriteEncryptedTicket(appId, eTicket);
 
             LOG_PIPE_INFO("DenuvoAuth: persisted authorization appid={} steamid={} appticket={}({}) "
                           "eticket={}({})",
                           appId, steamId, appTicket.size(), appOk, eTicket.size(), eOk);
-            if (!appOk || !idOk || !eOk) {
+            // if (!appOk || !idOk || !eOk) {
+            if (!appOk || !eOk) {
                 LOG_PIPE_WARN("DenuvoAuth: persist incomplete appid={} app={} e={} id={}",
                               appId, appOk, eOk, idOk);
             }
