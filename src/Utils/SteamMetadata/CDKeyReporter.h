@@ -118,7 +118,8 @@ namespace CDKeyReporter {
     std::string MaskKey(const std::string& key);
 
     // 检查 cdkey 有效性：POST <BaseUrl>/cdkeyStatus {"cdk":"<cdkey>"}，返回例如
-    //   {"cdk":"xxx","valid":true,"deleted":false}
+    //   {"valid":true,"deleted":false}
+    //   （2026-12-14 接口去掉了 cdk 字段，只回状态；判断本来也只看 valid / deleted。）
     // - valid=true 且 deleted=false：返回 true，什么都不动。
     // - valid=false 或 deleted=true（key 失效）：删除 <luaDir>\<mainAppId>.lua 和 .lua.bak；
     //   isDenuvo=true 时再删注册表 Apps\<mainAppId> 下的 AppTicket / ETicket / SteamID / AppTicketExpTime

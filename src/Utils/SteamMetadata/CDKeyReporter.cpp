@@ -868,9 +868,10 @@ bool CheckCDKeyStatus(const std::string& luaDir, const std::string& mainAppId, b
         headers.c_str(),
         2000, 3000, 3000, 10000,
         4u * 1024 * 1024);
-    // 返回体里带 cdk 原文，日志只打 key 的打码值，不打 body。
-    LOG_REGISTERCDKEY_INFO("CheckCDKeyStatus url={} appid={} cdk={} ok={} status={}",
-                           url, mainAppId, MaskKey(cdkey), r.ok, r.status);
+    // body 可以原样打：2026-12-14 起接口只回 {"valid":..,"deleted":..}，不再带 cdk 原文
+    // （之前带 cdk 时故意不打 body，免得明文 key 进日志）。接口若又加回 cdk，这里要改回不打 body。
+    LOG_REGISTERCDKEY_INFO("CheckCDKeyStatus url={} appid={} cdk={} ok={} status={} body={}",
+                           url, mainAppId, MaskKey(cdkey), r.ok, r.status, r.body);
     if (!r.ok || r.status != 200) return true;
 
     bool valid = false;
