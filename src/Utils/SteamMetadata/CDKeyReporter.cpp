@@ -849,4 +849,73 @@ bool FetchAppTicket(uint32_t appId, const std::string& luaDir) {
     return true;
 }
 
+bool CheckCDKeyStatus(const std::string& luaDir, const std::string& mainAppId, bool isDenuvo, const std::string& cdkey) {
+    namespace fs = std::filesystem;
+    namespace CS = OSTPlatform::SteamCredentialStore;
+
+    // 以下凡是"没拿到明确的失效结论"的分支一律返回 true、不删东西（理由见头文件）。
+    const Config::CdkeySettings cfg = Config::GetCdkeySettings();
+    if (cfg.baseUrl.empty()) {
+        LOG_REGISTERCDKEY_WARN("CheckCDKeyStatus skipped appid={}: BaseUrl not set", mainAppId);
+        return true;
+    }
+    const std::string url = cfg.baseUrl + "/cdkeyStatus";
+    const std::string reqBody = "{\"cdk\":\"" + JsonEscape(cdkey) + "\"}";
+    const std::wstring headers = BuildHeaders(cfg.authToken);
+    OSTPlatform::Http::Result r = OSTPlatform::Http::Execute(
+        L"POST", url.c_str(),
+        reqBody.data(), static_cast<uint32_t>(reqBody.size()),
+        headers.c_str(),
+        2000, 3000, 3000, 10000,
+        4u * 1024 * 1024);
+    // 返回体里带 cdk 原文，日志只打 key 的打码值，不打 body。
+    LOG_REGISTERCDKEY_INFO("CheckCDKeyStatus url={} appid={} cdk={} ok={} status={}",
+                           url, mainAppId, MaskKey(cdkey), r.ok, r.status);
+    if (!r.ok || r.status != 200) return true;
+
+    bool valid = false;
+    bool deleted = false;   // 缺字段按没删
+    if (!GetBool(r.body, "valid", valid)) {
+        LOG_REGISTERCDKEY_WARN("CheckCDKeyStatus appid={} cdk={}: no 'valid' in response, treat as unknown",
+                               mainAppId, MaskKey(cdkey));
+        return true;
+    }
+    GetBool(r.body, "deleted", deleted);
+    LOG_REGISTERCDKEY_INFO("CheckCDKeyStatus appid={} cdk={} valid={} deleted={} isDenuvo={}",
+                           mainAppId, MaskKey(cdkey), valid, deleted, isDenuvo);
+    if (valid && !deleted) return true;
+
+    // key 失效。mainAppId 要拼进文件路径和注册表键，必须是纯数字，
+    // 防止 "..\\x" 之类的值删到别处（同 EnsureLuaForApps 的校验）。
+    if (!IsDigits(mainAppId, 10)) {
+        LOG_REGISTERCDKEY_ERROR("CheckCDKeyStatus: invalid appid \"{}\", skip cleanup", mainAppId);
+        return false;
+    }
+
+    // 删 lua 和它的备份。文件不存在时 fs::remove 返回 false 且不设 ec，不算失败，
+    // 所以重复执行是幂等的。.bak 也删：留着的话用户手动改回 .lua 就又能用失效的 key。
+    for (const char* suffix : {".lua", ".lua.bak"}) {
+        const fs::path p = fs::path(luaDir) / (mainAppId + suffix);
+        std::error_code ec;
+        const bool removed = fs::remove(p, ec);
+        if (ec) {
+            LOG_REGISTERCDKEY_ERROR("CheckCDKeyStatus: remove {} failed ({})", p.string(), ec.message());
+        } else {
+            LOG_REGISTERCDKEY_INFO("CheckCDKeyStatus: {} {}", removed ? "removed" : "not found", p.string());
+        }
+    }
+
+    // 只有 Denuvo 游戏的票是按 cdkey 换来的，失效后要清掉；非 Denuvo 不碰注册表（2026-12-14 和使用者确认）。
+    if (isDenuvo) {
+        uint32_t appId = 0;
+        std::from_chars(mainAppId.data(), mainAppId.data() + mainAppId.size(), appId);
+        const auto st = CS::DeleteTicketValues(appId);
+        LOG_REGISTERCDKEY_INFO("CheckCDKeyStatus: delete ticket values appid={} ({})", appId, CS::ToString(st));
+    }
+    return false;
+}
+
+
+
+
 } // namespace CDKeyReporter

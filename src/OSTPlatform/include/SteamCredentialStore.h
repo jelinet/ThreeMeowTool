@@ -50,4 +50,11 @@ namespace OSTPlatform::SteamCredentialStore {
     Status GetAppTicketExpTime(uint32_t appId, uint64_t& expiresAt);
     Status WriteAppTicketExpTime(uint32_t appId, uint64_t expiresAt);
 
+    // 删除 Apps\<appid> 下的 AppTicket / ETicket / SteamID / AppTicketExpTime 四个值
+    // （CDKey 失效后清票用，见 CDKeyReporter::CheckCDKeyStatus）。
+    // 用删除而不是写空值（2026-12-14 和使用者确认）：AppTicketExpTime 是 REG_QWORD，没有"空"可写，
+    // 写 0 又和"真有一个过期时间"混在一起；删掉后各 Get* 统一返回 NotFound。
+    // 值本来就不存在算成功，所以重复调用是幂等的。四个都删掉（或本来不存在）才返回 Ok，否则 Failed。
+    Status DeleteTicketValues(uint32_t appId);
+
 } // namespace OSTPlatform::SteamCredentialStore

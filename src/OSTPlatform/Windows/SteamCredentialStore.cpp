@@ -23,6 +23,7 @@ constexpr const wchar_t* kValueDenuvo = L"Denuvo";   //判断
 constexpr const wchar_t* kValueDenuvoExpired = L"DenuvoExpired";   //判断
 constexpr const wchar_t* kValueSteamDrm = L"SteamDrm";   //判断
 constexpr const wchar_t* kValueCDKey = L"CDKey";   //判断
+constexpr const wchar_t* kValueCDKeyCheck = L"CDKeyCheck";   //判断
 
 std::wstring SteamAppKeyPath(uint32_t appId) {
     return L"Software\\Valve\\Steam\\Apps\\" + std::to_wstring(appId);
@@ -38,6 +39,7 @@ const char* ValueNameForLog(PCWSTR valueName) {
     if (valueName == kValueDenuvoExpired) return "DenuvoExpired";
     if (valueName == kValueSteamDrm) return "SteamDrm";
     if (valueName == kValueCDKey) return "CDKey";
+    if (valueName == kValueCDKeyCheck) return "CDKeyCheck";
     if (valueName == kValueAppTicketExpTime) return "AppTicketExpTime";
     return "?";
 }
@@ -282,9 +284,12 @@ Status WriteDenuvoFlag(uint32_t appId, bool isDenuvo, bool isExpiredDenuvo, bool
     Status s4 = FromLStatus(WriteValue(appId, kValueCDKey, REG_SZ,
                                        reinterpret_cast<const BYTE*>(wideKey.c_str()),
                                        static_cast<DWORD>((wideKey.size() + 1) * sizeof(wchar_t))));
+    Status s5 = FromLStatus(WriteValue(appId, kValueCDKeyCheck, REG_SZ,
+                                       reinterpret_cast<const BYTE*>(wideKey.c_str()),
+                                       static_cast<DWORD>((wideKey.size() + 1) * sizeof(wchar_t))));                                 
     // 日志里不打 cdkey 原文（明文 key 进日志等于泄露）。
-    OSTP_LOG_DEBUG("SteamCredentialStore: write appId={} status1={} status2={} status3={} status4={}",
-                   appId, ToString(s1), ToString(s2), ToString(s3), ToString(s4));
+    OSTP_LOG_DEBUG("SteamCredentialStore: write appId={} status1={} status2={} status3={} status4={} status5={}",
+                   appId, ToString(s1), ToString(s2), ToString(s3), ToString(s4), ToString(s5));
     return Status::Ok;
 }
   
@@ -384,6 +389,24 @@ Status WriteAppTicketExpTime(uint32_t appId, uint64_t expiresAt) {
     const ULONGLONG value = static_cast<ULONGLONG>(expiresAt);
     return FromLStatus(WriteValue(appId, kValueAppTicketExpTime, REG_QWORD,
                                   reinterpret_cast<const BYTE*>(&value), sizeof(value)));
+}
+
+Status DeleteTicketValues(uint32_t appId) {
+    const std::wstring keyPath = SteamAppKeyPath(appId);
+    bool allOk = true;
+    for (PCWSTR name : {kValueAppTicket, kValueEncryptedTicket, kValueSteamId, kValueAppTicketExpTime}) {
+        const LSTATUS status = RegDeleteKeyValueW(HKEY_CURRENT_USER, keyPath.c_str(), name);
+        // 值或整个 Apps\<appid> 键不存在：目标状态已经达成，算成功（幂等，见头文件）。
+        if (status == ERROR_SUCCESS || FromLStatus(status) == Status::NotFound) {
+            OSTP_LOG_INFO("SteamCredentialStore: deleted {} for appid={} status={}",
+                          ValueNameForLog(name), appId, status);
+            continue;
+        }
+        OSTP_LOG_WARN("SteamCredentialStore: failed to delete {} for appid={} status={}",
+                      ValueNameForLog(name), appId, status);
+        allOk = false;
+    }
+    return allOk ? Status::Ok : Status::Failed;
 }
 
 } // namespace OSTPlatform::SteamCredentialStore

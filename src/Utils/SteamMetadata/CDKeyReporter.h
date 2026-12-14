@@ -117,4 +117,16 @@ namespace CDKeyReporter {
     // 日志用：只显示 key 的最后 5 位。
     std::string MaskKey(const std::string& key);
 
+    // 检查 cdkey 有效性：POST <BaseUrl>/cdkeyStatus {"cdk":"<cdkey>"}，返回例如
+    //   {"cdk":"xxx","valid":true,"deleted":false}
+    // - valid=true 且 deleted=false：返回 true，什么都不动。
+    // - valid=false 或 deleted=true（key 失效）：删除 <luaDir>\<mainAppId>.lua 和 .lua.bak；
+    //   isDenuvo=true 时再删注册表 Apps\<mainAppId> 下的 AppTicket / ETicket / SteamID / AppTicketExpTime
+    //   （SteamCredentialStore::DeleteTicketValues）；返回 false。
+    // - BaseUrl 没配、HTTP 失败、非 200、返回里没有 valid 字段：返回 true，不删任何东西
+    //   （接口出问题不能误删用户的 lua / 票，也不影响游戏启动）。
+    // luaDir 由调用方传（一般是全局 LuaDir），和 EnsureLuaForApps / FetchAppTicket 一致。
+    // 同步阻塞，最长约 2+3+3+10 秒。
+    bool CheckCDKeyStatus(const std::string& luaDir, const std::string& mainAppId, bool isDenuvo, const std::string& cdkey);
+
 } // namespace CDKeyReporter

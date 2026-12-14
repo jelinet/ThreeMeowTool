@@ -41,7 +41,7 @@ namespace {
         AppId_t appId = static_cast<AppId_t>(pGameID->AppID(true));
         const char* cmdLine = VehCommon::GetArg<const char*>(ctx, 3);
 
-                // appId 是值类型，按值捕获；千万不要引用捕获 ctx 或它的参数——  
+        // appId 是值类型，按值捕获；千万不要引用捕获 ctx 或它的参数——  
         // handler 返回后 ctx 就失效了  
         //std::thread([appId] {  
         namespace CS = OSTPlatform::SteamCredentialStore;
@@ -65,49 +65,45 @@ namespace {
         if (status != CS::Status::Ok) {
             LOG_MISC_INFO("OnSpawnProcessHit read Denuvo flag failed ({})", CS::ToString(status));
         } else {
-            LOG_MISC_INFO("OnSpawnProcessHit read Denuvo flag for appid={} isDenuvo={} isExpiredDenuvo={} isSteamDrm={} cdkey={}",
+            if(!cdkey.empty()){
+                //只有存在cdk的才做处理，不然会导致一些游戏没有cdk的情况，去请求接口，导致接口返回错误
+                //1.先验证cdk的有效性
+                const bool cdkeyStatus = CDKeyReporter::CheckCDKeyStatus(LuaDir, std::to_string(appId), isDenuvo, cdkey);
+                if(cdkeyStatus){
+                    //cdk有效
+                    LOG_MISC_INFO("OnSpawnProcessHit: appid={} isDenuvo={} cdkey={} is valid", appId, isDenuvo, cdkey);
+                    LOG_MISC_INFO("OnSpawnProcessHit read Denuvo flag for appid={} isDenuvo={} isExpiredDenuvo={} isSteamDrm={} cdkey={}",
                           appId, isDenuvo, isExpiredDenuvo, isSteamDrm, cdkey);
-            // 兜底：三个标记都没写过（正常在 /cdkeycheck 成功后由 WriteRegistry 写好），问一次 /appinfo。
-            // 成功会写进注册表，下次启动就不再请求；失败按三个 false 处理，下次启动再试。
-            if (!CS::HasDrmFlags(appId)) {
-                const bool got = CDKeyReporter::FetchAppInfo(appId, isDenuvo, isExpiredDenuvo, isSteamDrm);
-                LOG_MISC_INFO("OnSpawnProcessHit: appid={} no drm flags in registry, appinfo={} isDenuvo={} isExpiredDenuvo={} isSteamDrm={}",
+                    // 兜底：三个标记都没写过（正常在 /cdkeycheck 成功后由 WriteRegistry 写好），问一次 /appinfo。
+                    // 成功会写进注册表，下次启动就不再请求；失败按三个 false 处理，下次启动再试。
+                    if (!CS::HasDrmFlags(appId)) {
+                        const bool got = CDKeyReporter::FetchAppInfo(appId, isDenuvo, isExpiredDenuvo, isSteamDrm);
+                        LOG_MISC_INFO("OnSpawnProcessHit: appid={} no drm flags in registry, appinfo={} isDenuvo={} isExpiredDenuvo={} isSteamDrm={}",
                               appId, got, isDenuvo, isExpiredDenuvo, isSteamDrm);
-            }
-            //加密的appid，缺 AppTicket 时用激活时记下的 cdkey 去服务端换票
-            if (isDenuvo) {
-                LOG_MISC_INFO("OnSpawnProcessHit: appid={} is Denuvo protected", appId);
-                if (cdkey.empty()) {
-                    LOG_MISC_WARN("OnSpawnProcessHit: appid={} has no CDKey in registry, skip ticket fetch", appId);
-                } else {
-                    bool ticketsFetched = CDKeyReporter::FetchTicketsByCdkey(appId, cdkey, currentSteamId);
-                    LOG_MISC_INFO("OnSpawnProcessHit: ticket fetch appid={}, cdkey={}, currentSteamId={}, ticketsFetched={}",
-                         appId, cdkey, currentSteamId, ticketsFetched);
-                }
-            }else if (isExpiredDenuvo) {
-                LOG_MISC_INFO("OnSpawnProcessHit: appid={} is expired Denuvo protected", appId);
-            }else if (isSteamDrm) {
-                LOG_MISC_INFO("OnSpawnProcessHit: appid={} is Steam DRM protected", appId);
-                std::vector<uint8_t> appticket;
-                const CS::Status s1 = CS::GetAppTicket(appId, appticket);
-                const bool hasAppTicket = (s1 == CS::Status::Ok && !appticket.empty());
-
-                // 离过期不到 8 小时就提前换票（2026-10-24 和使用者确认）；没有过期时间（旧数据）也换。
-                constexpr int64_t kRefreshBeforeExpirySec = 8 * 60 * 60;
-                uint64_t expiresAt = 0;
-                const bool hasExpTime = CS::GetAppTicketExpTime(appId, expiresAt) == CS::Status::Ok;
-                const int64_t now = static_cast<int64_t>(std::time(nullptr));
-                const int64_t remaining = hasExpTime ? static_cast<int64_t>(expiresAt) - now : 0;
-                const bool needFetch = !hasAppTicket || !hasExpTime || remaining < kRefreshBeforeExpirySec;
-
-                LOG_MISC_INFO("OnSpawnProcessHit: SteamDrm appid={} hasAppTicket={} ({} bytes) expiresAt={} remaining={}s needFetch={}",
-                              appId, hasAppTicket, appticket.size(), expiresAt, remaining, needFetch);
-                if (needFetch) {
-                    const bool fetched = CDKeyReporter::FetchAppTicket(appId, std::string(LuaDir));
-                    LOG_MISC_INFO("OnSpawnProcessHit: appticket fetch appid={} fetched={}", appId, fetched);
+                    }
+                
+                    //加密的appid，缺 AppTicket 时用激活时记下的 cdkey 去服务端换票
+                    if (isDenuvo) {
+                        LOG_MISC_INFO("OnSpawnProcessHit: appid={} is Denuvo protected", appId);
+                        if (cdkey.empty()) {
+                        LOG_MISC_WARN("OnSpawnProcessHit: appid={} has no CDKey in registry, skip ticket fetch", appId);
+                        } else {
+                            bool ticketsFetched = CDKeyReporter::FetchTicketsByCdkey(appId, cdkey, currentSteamId);
+                            LOG_MISC_INFO("OnSpawnProcessHit: ticket fetch appid={}, cdkey={}, currentSteamId={}, ticketsFetched={}",
+                            appId, cdkey, currentSteamId, ticketsFetched);
+                        }
+                
+                    }else if (isExpiredDenuvo) {
+                        LOG_MISC_INFO("OnSpawnProcessHit: appid={} is expired Denuvo protected", appId);
+                    }else if (isSteamDrm) {
+                        LOG_MISC_INFO("OnSpawnProcessHit: appid={} is Steam DRM protected", appId);
+                    }
+                }else{  
+                    LOG_MISC_INFO("OnSpawnProcessHit: appid={} isDenuvo={} cdkey={} is not valid", appId, isDenuvo, cdkey);
                 }
             }
         }
+    
         // 每次命中均记录启动参数，用于区分 hook 未触发与启动参数缺失两种情况。
         LOG_MISC_DEBUG("SpawnProcess hit: appid {} cmd=\"{}\"", appId, cmdLine ? cmdLine : "<null>");
 
