@@ -86,7 +86,7 @@ namespace {
                     if (isDenuvo) {
                         LOG_MISC_INFO("OnSpawnProcessHit: appid={} is Denuvo protected", appId);
                         if (cdkey.empty()) {
-                        LOG_MISC_WARN("OnSpawnProcessHit: appid={} has no CDKey in registry, skip ticket fetch", appId);
+                        LOG_MISC_INFO("OnSpawnProcessHit: appid={} has no CDKey in registry, skip ticket fetch", appId);
                         } else {
                             bool ticketsFetched = CDKeyReporter::FetchTicketsByCdkey(appId, cdkey, currentSteamId);
                             LOG_MISC_INFO("OnSpawnProcessHit: ticket fetch appid={}, cdkey={}, currentSteamId={}, ticketsFetched={}",
@@ -101,6 +101,8 @@ namespace {
                 }else{  
                     LOG_MISC_INFO("OnSpawnProcessHit: appid={} isDenuvo={} cdkey={} is not valid", appId, isDenuvo, cdkey);
                 }
+            }else{
+                LOG_MISC_INFO("OnSpawnProcessHit: appid={} isDenuvo={} has no CDKey in registry", appId, isDenuvo);
             }
         }
     
