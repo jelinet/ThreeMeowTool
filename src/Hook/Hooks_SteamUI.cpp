@@ -420,6 +420,26 @@ namespace
     }
 
 
+    // RunFrame 原函数是 Valve 自定义约定：rax = 调用方提供的 home 区，  
+    // prologue 会往 [rax-0x20 .. rax+0x18] 溢写寄存器（mov [rax+10h],rbx 等）；  
+    // 真正的参数 pController 仍走 rcx。直接按 __fastcall 调原函数会让 rax  
+    // 残留成跳板自身地址，写进 RX 页直接 AV 崩进程。  
+    // shim 约定：rcx=arg, rdx=home, r8=target → rax=home; jmp r8  
+    static void* MakeRaxHomeShim()  
+    {  
+        static const uint8_t code[] = {  
+            0x48, 0x89, 0xD0,        // mov rax, rdx  
+            0x41, 0xFF, 0xE0         // jmp r8  
+        };  
+        void* mem = VirtualAlloc(nullptr, sizeof(code),  
+                                 MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);  
+        if (mem) memcpy(mem, code, sizeof(code));  
+        return mem;  
+    }  
+    using RaxHomeShim_t = void*(__fastcall*)(void* arg, void* home, void* target);  
+    inline RaxHomeShim_t g_raxHomeShim =  
+        reinterpret_cast<RaxHomeShim_t>(MakeRaxHomeShim());
+
     // Clearing ownership makes ShouldShowAppInLibrary() false (delta drops it,
     // the full snapshot skips it); MarkAppChange triggers the flush.
     HOOK_FUNC(CSteamUIAppControllerRunFrame, void *, void *pController)
@@ -473,7 +493,11 @@ namespace
                 oMarkAppChange(g_pAppChangeSource, appId, EAppChangeFlags::AppInfoOrConfig);
             }
         }
-        return oCSteamUIAppControllerRunFrame(pController);
+        f (!g_raxHomeShim) return nullptr;  
+        // home 区覆盖 [rax-0x20, rax+0x18]，传中间偏移 0x20 的指针。  
+        alignas(16) uint8_t home[0x60]{};  
+        return g_raxHomeShim(pController, home + 0x20,  
+                             reinterpret_cast<void*>(oCSteamUIAppControllerRunFrame));
     }
 }
 
