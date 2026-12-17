@@ -421,10 +421,9 @@ namespace
 
 
     // RunFrame 原函数是 Valve 自定义约定：rax = 调用方提供的 home 区，  
-    // prologue 会往 [rax-0x20 .. rax+0x18] 溢写寄存器（mov [rax+10h],rbx 等）；  
-    // 真正的参数 pController 仍走 rcx。直接按 __fastcall 调原函数会让 rax  
-    // 残留成跳板自身地址，写进 RX 页直接 AV 崩进程。  
-    // shim 约定：rcx=arg, rdx=home, r8=target → rax=home; jmp r8  
+    // prologue 往 [rax+X] 溢写寄存器（mov [rax+10h],rbx 等），参数仍走 rcx。  
+    // 直接 __fastcall 调原函数会让 rax 残留成跳板自身地址，写 RX 页即 AV。  
+    // shim 约定：rcx=arg, rdx=home, r8=target → rax=home; jmp r8 
     static void* MakeRaxHomeShim()  
     {  
         static const uint8_t code[] = {  
@@ -494,10 +493,9 @@ namespace
             }
         }
         if (!g_raxHomeShim) return nullptr;  
-        // home 区覆盖 [rax-0x20, rax+0x18]，传中间偏移 0x20 的指针。  
         alignas(16) uint8_t home[0x60]{};  
         return g_raxHomeShim(pController, home + 0x20,  
-                             reinterpret_cast<void*>(oCSteamUIAppControllerRunFrame));
+                             reinterpret_cast<void*>(oCSteamUIAppControllerRunFrame)); 
     }
 }
 
