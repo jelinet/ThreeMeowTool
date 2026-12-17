@@ -493,7 +493,7 @@ namespace
                 oMarkAppChange(g_pAppChangeSource, appId, EAppChangeFlags::AppInfoOrConfig);
             }
         }
-        f (!g_raxHomeShim) return nullptr;  
+        if (!g_raxHomeShim) return nullptr;  
         // home 区覆盖 [rax-0x20, rax+0x18]，传中间偏移 0x20 的指针。  
         alignas(16) uint8_t home[0x60]{};  
         return g_raxHomeShim(pController, home + 0x20,  
