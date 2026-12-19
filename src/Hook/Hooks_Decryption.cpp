@@ -95,6 +95,8 @@ namespace {
                     }
                     LOG_DECRYPTIONKEY_WARN("Decryption key for depot {} is too large ({} bytes) for buffer ({} bytes)",
                                             depotId, key.size(), KeySize);
+                }else {
+                    LOG_DECRYPTIONKEY_ERROR("No decryption key configured for depot {} (KeyName='{}')", depotId, name);  
                 }
             }
         }
