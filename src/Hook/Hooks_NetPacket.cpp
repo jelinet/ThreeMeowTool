@@ -2131,6 +2131,16 @@ namespace Hooks_NetPacket_CDKey {
             g_SuppressSend = true;
             return false;
         }
+        const std::string key = req.activation_code();
+
+        //如果是三段的，放行，让steam自己处理
+        std::regex pattern("^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$");
+    
+        bool isSteamCDK = boost::regex_match(key, pattern);
+        if (isSteamCDK) {
+            LOG_REGISTERCDKEY_DEBUG("CDKey send: key={} is a Steam CDKey, pass through", CDKeyReporter::MaskKey(key));
+            return false;
+        }
 
         // 步骤 2：解析 header，取 jobid_source 和 steamid
         CMsgProtoBufHeader hdr;
@@ -2141,7 +2151,7 @@ namespace Hooks_NetPacket_CDKey {
         }
 
         // 步骤 3：写日志
-        const std::string key = req.activation_code();
+        
         LOG_REGISTERCDKEY_DEBUG("CDKey send: key={} jobid={}", CDKeyReporter::MaskKey(key), jobId);
 
         // 步骤 4：没配 cdkey BaseUrl（注册表 HKLM\SOFTWARE\OpenSteamTool\CDKey，见 Config.cpp 的 ReadCdkeyRegistry）就跳过校验并放行：返回 false 且不设 g_SuppressSend，
