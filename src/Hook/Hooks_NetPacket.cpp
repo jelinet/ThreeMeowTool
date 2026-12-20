@@ -2134,7 +2134,7 @@ namespace Hooks_NetPacket_CDKey {
         const std::string key = req.activation_code();
 
         //如果是三段的，放行，让steam自己处理
-        std::regex pattern("^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$");
+        static const std::regex pattern("^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$");
     
         bool isSteamCDK = regex_match(key, pattern);
         if (isSteamCDK) {
