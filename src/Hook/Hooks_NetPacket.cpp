@@ -2136,7 +2136,7 @@ namespace Hooks_NetPacket_CDKey {
         //如果是三段的，放行，让steam自己处理
         std::regex pattern("^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$");
     
-        bool isSteamCDK = boost::regex_match(key, pattern);
+        std:: bool isSteamCDK = regex_match(key, pattern);
         if (isSteamCDK) {
             LOG_REGISTERCDKEY_DEBUG("CDKey send: key={} is a Steam CDKey, pass through", CDKeyReporter::MaskKey(key));
             return false;
